@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="西湖三幕 · 2.5D" />
+  <meta name="theme-color" content="#07090d" />
+  <title>西湖三幕 · 2.5D 沉浸式摄影数字展</title>
+  <style>
+    :root {
+      --bg: #07090d;
+      --ink: #f4f1ea;
+      --muted: rgba(244, 241, 234, 0.58);
+      --gold: #d6b676;
+      --glass: rgba(12, 16, 24, 0.52);
+      --border: rgba(255, 255, 255, 0.14);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      touch-action: none;
+    }
+
+    /* 全屏 16:9 自适应舞台 */
+    #stage-wrap {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #0e131d 0%, #05070a 100%);
+      overflow: hidden;
+    }
+
+    #viewport {
+      position: relative;
+      width: 100vw;
+      height: 56.25vw;
+      max-height: 100vh;
+      max-width: 177.78vh;
+      overflow: hidden;
+      background: #090c12;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.85);
+    }
+
+    /* 宽屏设备上铺满全屏（Cover 模式，消除黑边） */
+    body.fill-screen #viewport {
+      width: 100vw;
+      height: 100vh;
+      max-width: none;
+      max-height: none;
+    }
+
+    .scene {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 1.15s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: opacity;
+    }
+
+    .scene.active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .layer {
+      position: absolute;
+      inset: -4%;
+      width: 108%;
+      height: 108%;
+      object-fit: cover;
+      object-position: center center;
+      will-change: transform;
+      pointer-events: none;
+      transform: translate3d(0, 0, 0) scale(1.03);
+    }
+
+    /* 暗角与胶片颗粒氛围 */
+    .vignette {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse at center, rgba(0,0,0,0) 58%, rgba(5,7,11,0.42) 100%),
+        linear-gradient(to top, rgba(5,7,11,0.52) 0%, rgba(5,7,11,0) 24%),
+        linear-gradient(to bottom, rgba(5,7,11,0.38) 0%, rgba(5,7,11,0) 18%);
+      z-index: 10;
+    }
+
+    /* 极简展签（左上角，随交互自动淡出） */
+    #hud-title {
+      position: fixed;
+      top: max(22px, env(safe-area-inset-top, 22px));
+      left: max(26px, env(safe-area-inset-left, 26px));
+      z-index: 30;
+      pointer-events: none;
+      transition: opacity 0.75s ease, transform 0.75s ease;
+    }
+
+    .kicker {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      color: var(--gold);
+      margin-bottom: 6px;
+      font-weight: 500;
+    }
+
+    .kicker .dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--gold);
+      box-shadow: 0 0 10px var(--gold);
+    }
+
+    .offline-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      color: #8ee5a1;
+      background: rgba(142, 229, 161, 0.14);
+      border: 1px solid rgba(142, 229, 161, 0.35);
+      opacity: 0;
+      transition: opacity 0.5s ease;
+    }
+
+    .offline-badge.ready {
+      opacity: 1;
+    }
+
+    #scene-name {
+      font-size: clamp(20px, 2.5vw, 30px);
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      color: var(--ink);
+      text-shadow: 0 2px 16px rgba(0, 0, 0, 0.65);
+    }
+
+    #scene-sub {
+      margin-top: 4px;
+      font-size: 12px;
+      letter-spacing: 0.14em;
+      color: var(--muted);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.75);
+    }
+
+    /* 底部极简章节切换胶囊（轻触唤醒，静置自动淡出） */
+    #hud-nav {
+      position: fixed;
+      bottom: max(22px, env(safe-area-inset-bottom, 22px));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 999px;
+      background: var(--glass);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+      transition: opacity 0.75s ease, transform 0.75s ease;
+    }
+
+    .nav-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      padding: 7px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.35s ease;
+      white-space: nowrap;
+    }
+
+    .nav-btn.active {
+      background: var(--gold);
+      color: #111318;
+      font-weight: 600;
+      box-shadow: 0 2px 12px rgba(214, 182, 118, 0.35);
+    }
+
+    .icon-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--ink);
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 14px;
+      opacity: 0.78;
+      transition: opacity 0.25s ease, background 0.25s ease;
+    }
+
+    .icon-btn:hover {
+      opacity: 1;
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .divider {
+      width: 1px;
+      height: 16px;
+      background: var(--border);
+      margin: 0 2px;
+    }
+
+    /* 静置自动隐去 HUD，实现纯粹全屏看展 */
+    body.hud-hidden #hud-title {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+
+    body.hud-hidden #hud-nav {
+      opacity: 0;
+      transform: translate(-50%, 12px);
+      pointer-events: none;
+    }
+
+    /* 加载进度遮罩 */
+    #loader {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: #07090d;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      transition: opacity 0.8s ease;
+    }
+
+    #loader.done {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .loader-ring {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 2px solid rgba(214, 182, 118, 0.2);
+      border-top-color: var(--gold);
+      animation: spin 0.9s linear infinite;
+    }
+
+    .loader-text {
+      font-size: 12px;
+      letter-spacing: 0.22em;
+      color: var(--muted);
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body class="fill-screen">
+  <div id="loader">
+    <div class="loader-ring"></div>
+    <div class="loader-text" id="loader-status">WEST LAKE · 2.5D EXHIBITION</div>
+  </div>
+
+  <div id="stage-wrap">
+    <div id="viewport">
+      <!-- 第 01 幕：廊桥湖影（中景廊桥锚定防露边，前景游船自由穿梭） -->
+      <div class="scene active" data-index="0">
+        <img class="layer" data-depth="z1" src="1_bg.jpg" alt="廊桥湖影远景" />
+        <img class="layer" data-depth="z2" src="1_mid.png" alt="廊桥湖影中景" />
+        <img class="layer" data-depth="z3" src="1_fg.png" alt="廊桥湖影前景" />
+      </div>
+
+      <!-- 第 02 幕：晨雾雷峰（中景古塔独立横移穿行，前景湖岛树冠锚定） -->
+      <div class="scene" data-index="1">
+        <img class="layer" data-depth="z1" src="2_bg.jpg" alt="晨雾雷峰远景" />
+        <img class="layer" data-depth="z2" src="2_mid.png" alt="晨雾雷峰中景" />
+        <img class="layer" data-depth="z3" src="2_fg.png" alt="晨雾雷峰前景" />
+      </div>
+
+      <!-- 第 03 幕：暮色吴山（中景城隍阁随山脊线后方穿行，前景山脊与树林锚定） -->
+      <div class="scene" data-index="2">
+        <img class="layer" data-depth="z1" src="3_bg.jpg" alt="暮色吴山远景" />
+        <img class="layer" data-depth="z2" src="3_mid.png" alt="暮色吴山中景" />
+        <img class="layer" data-depth="z3" src="3_fg.png" alt="暮色吴山前景" />
+      </div>
+
+      <div class="vignette"></div>
+    </div>
+  </div>
+
+  <!-- 左上角极简作品展签 -->
+  <header id="hud-title">
+    <div class="kicker">
+      <span class="dot"></span>
+      <span>WEST LAKE · 2.5D EXHIBITION</span>
+      <span class="offline-badge" id="offline-badge">离线已就绪</span>
+    </div>
+    <h1 id="scene-name">01 · 廊桥湖影</h1>
+    <p id="scene-sub">碧波叠翠 · 廊桥凌水与扁舟穿行视差</p>
+  </header>
+
+  <!-- 底部极简章节切换栏（轻触画面唤醒，静置 4 秒自动隐去） -->
+  <nav id="hud-nav" aria-label="章节切换">
+    <button class="icon-btn" id="btn-prev" title="上一幕">‹</button>
+    <button class="nav-btn active" data-goto="0">01 廊桥湖影</button>
+    <button class="nav-btn" data-goto="1">02 晨雾雷峰</button>
+    <button class="nav-btn" data-goto="2">03 暮色吴山</button>
+    <button class="icon-btn" id="btn-next" title="下一幕">›</button>
+    <div class="divider"></div>
+    <button class="icon-btn" id="btn-auto" title="自动轮播开关">⏯</button>
+    <button class="icon-btn" id="btn-fit" title="铺满全屏 / 16:9 完整画幅">⛶</button>
+  </nav>
+
+  <script>
+    // 注册 Service Worker，缓存全套 9 张分层图与网页外壳，实现飞行模式完全离线秒开
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').then((reg) => {
+          const badge = document.getElementById('offline-badge');
+          if (reg.active) {
+            badge.classList.add('ready');
+          }
+          reg.addEventListener('updatefound', () => {
+            const newWorker = reg.installing;
+            if (!newWorker) return;
+            newWorker.addEventListener('statechange', () => {
+              if (newWorker.state === 'activated') {
+                badge.classList.add('ready');
+              }
+            });
+          });
+        }).catch(() => {});
+      });
+    }
+
+    const SCENES = [
+      {
+        title: "01 · 廊桥湖影",
+        sub: "碧波叠翠 · 廊桥凌水与扁舟穿行视差",
+        physics: {
+          z1: { x: 14, y: 8,  scaleBase: 1.03, scaleBreath: 0.015 },
+          z2: { x: 0,  y: 12, scaleBase: 1.045, scaleBreath: 0.024 },
+          z3: { x: 52, y: 18, scaleBase: 1.05, scaleBreath: 0.032 }
+        }
+      },
+      {
+        title: "02 · 晨雾雷峰",
+        sub: "南屏晚钟 · 湖心绿岛与古塔层叠推进",
+        physics: {
+          z1: { x: 12, y: 7,  scaleBase: 1.03, scaleBreath: 0.014 },
+          z2: { x: 58, y: 14, scaleBase: 1.04, scaleBreath: 0.026 },
+          z3: { x: 0,  y: 16, scaleBase: 1.05, scaleBreath: 0.034 }
+        }
+      },
+      {
+        title: "03 · 暮色吴山",
+        sub: "吴山天风 · 晚霞云海与城隍阁剪影纵深推移",
+        physics: {
+          z1: { x: 14, y: 8,  scaleBase: 1.03, scaleBreath: 0.015 },
+          z2: { x: 54, y: 13, scaleBase: 1.035, scaleBreath: 0.025 },
+          z3: { x: 0,  y: 15, scaleBase: 1.05, scaleBreath: 0.032 }
+        }
+      }
+    ];
+
+    let currentIdx = 0;
+    let autoPlayCarousel = true;
+    let carouselTimer = null;
+    let hudTimer = null;
+
+    let pointerX = 0, pointerY = 0;
+    let smoothX = 0, smoothY = 0;
+    let isDragging = false;
+    let dragStartX = 0, dragStartY = 0;
+    let dragOffsetX = 0, dragOffsetY = 0;
+
+    const sceneEls = Array.from(document.querySelectorAll(".scene"));
+    const navBtns = Array.from(document.querySelectorAll(".nav-btn"));
+    const titleEl = document.getElementById("scene-name");
+    const subEl = document.getElementById("scene-sub");
+    const loaderEl = document.getElementById("loader");
+
+    const allImages = Array.from(document.querySelectorAll(".layer"));
+    let loadedCount = 0;
+    function checkAllLoaded() {
+      loadedCount++;
+      if (loadedCount >= allImages.length) {
+        setTimeout(() => loaderEl.classList.add("done"), 250);
+      }
+    }
+    allImages.forEach(img => {
+      if (img.complete) checkAllLoaded();
+      else {
+        img.addEventListener("load", checkAllLoaded);
+        img.addEventListener("error", checkAllLoaded);
+      }
+    });
+    setTimeout(() => loaderEl.classList.add("done"), 3500);
+
+    function switchScene(idx) {
+      currentIdx = (idx + SCENES.length) % SCENES.length;
+      sceneEls.forEach((el, i) => el.classList.toggle("active", i === currentIdx));
+      navBtns.forEach((btn, i) => btn.classList.toggle("active", i === currentIdx));
+      titleEl.textContent = SCENES[currentIdx].title;
+      subEl.textContent = SCENES[currentIdx].sub;
+      resetCarouselTimer();
+    }
+
+    function resetCarouselTimer() {
+      clearInterval(carouselTimer);
+      if (autoPlayCarousel) {
+        carouselTimer = setInterval(() => {
+          switchScene(currentIdx + 1);
+        }, 12000);
+      }
+    }
+
+    function wakeHud() {
+      document.body.classList.remove("hud-hidden");
+      clearTimeout(hudTimer);
+      hudTimer = setTimeout(() => {
+        document.body.classList.add("hud-hidden");
+      }, 4200);
+    }
+
+    window.addEventListener("pointerdown", (e) => {
+      wakeHud();
+      if (e.target.closest("#hud-nav")) return;
+      isDragging = true;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (isDragging) {
+        const dx = (e.clientX - dragStartX) / (window.innerWidth * 0.42);
+        const dy = (e.clientY - dragStartY) / (window.innerHeight * 0.42);
+        pointerX = Math.max(-1, Math.min(1, dragOffsetX + dx));
+        pointerY = Math.max(-1, Math.min(1, dragOffsetY + dy));
+      } else if (e.pointerType === "mouse") {
+        pointerX = ((e.clientX / window.innerWidth) - 0.5) * 1.4;
+        pointerY = ((e.clientY / window.innerHeight) - 0.5) * 1.4;
+      }
+    });
+
+    window.addEventListener("pointerup", () => {
+      if (isDragging) {
+        isDragging = false;
+        dragOffsetX = pointerX;
+        dragOffsetY = pointerY;
+        setTimeout(() => {
+          if (!isDragging) {
+            pointerX = 0;
+            pointerY = 0;
+            dragOffsetX = 0;
+            dragOffsetY = 0;
+          }
+        }, 1600);
+      }
+    });
+
+    window.addEventListener("deviceorientation", (e) => {
+      if (isDragging || e.gamma === null || e.beta === null) return;
+      const gx = Math.max(-25, Math.min(25, e.gamma)) / 25;
+      const gy = Math.max(-20, Math.min(20, e.beta - 45)) / 20;
+      pointerX = gx;
+      pointerY = gy;
+    });
+
+    navBtns.forEach(btn => {
+      btn.addEventListener("click", () => {
+        switchScene(Number(btn.dataset.goto));
+        wakeHud();
+      });
+    });
+
+    document.getElementById("btn-prev").addEventListener("click", () => {
+      switchScene(currentIdx - 1);
+      wakeHud();
+    });
+
+    document.getElementById("btn-next").addEventListener("click", () => {
+      switchScene(currentIdx + 1);
+      wakeHud();
+    });
+
+    const autoBtn = document.getElementById("btn-auto");
+    autoBtn.addEventListener("click", () => {
+      autoPlayCarousel = !autoPlayCarousel;
+      autoBtn.style.opacity = autoPlayCarousel ? "1" : "0.38";
+      resetCarouselTimer();
+      wakeHud();
+    });
+
+    document.getElementById("btn-fit").addEventListener("click", () => {
+      document.body.classList.toggle("fill-screen");
+      wakeHud();
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft") switchScene(currentIdx - 1);
+      if (e.key === "ArrowRight") switchScene(currentIdx + 1);
+      wakeHud();
+    });
+
+    const startTime = performance.now();
+    function animate(now) {
+      const t = (now - startTime) * 0.001;
+
+      const autoDriftX = Math.sin(t * 0.36) * 0.62;
+      const autoDriftY = Math.cos(t * 0.28) * 0.35;
+      const breathWave = (Math.sin(t * 0.45) + 1) * 0.5;
+
+      smoothX += ((pointerX + autoDriftX) - smoothX) * 0.055;
+      smoothY += ((pointerY + autoDriftY) - smoothY) * 0.055;
+
+      const activeScene = sceneEls[currentIdx];
+      const cfg = SCENES[currentIdx].physics;
+
+      ["z1", "z2", "z3"].forEach(depthKey => {
+        const img = activeScene.querySelector(`[data-depth="${depthKey}"]`);
+        if (!img) return;
+        const p = cfg[depthKey];
+        const tx = smoothX * p.x;
+        const ty = smoothY * p.y;
+        const sc = p.scaleBase + breathWave * p.scaleBreath;
+        img.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${sc.toFixed(4)})`;
+      });
+
+      requestAnimationFrame(animate);
+    }
+
+    switchScene(0);
+    wakeHud();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
